@@ -135,7 +135,8 @@ def restart_after_update() -> None:
           "else { Start-Process -FilePath $env:AD_EXE }")
     subprocess.Popen([winsched.POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                       "-EncodedCommand", winsched._encode(ps)], env=env, close_fds=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000008)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=0x08000000)  # no window. Not DETACHED_PROCESS: PowerShell then does nothing
     close_window()
     time.sleep(0.5)
     os._exit(0)
