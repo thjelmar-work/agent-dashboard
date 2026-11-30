@@ -78,12 +78,15 @@ def snapshot_prompt(a: dict) -> str:
     keep = {k: a.get(k) for k in (
         "name", "kind", "label", "status", "reason", "schedule", "pid", "running_secs",
         "last_exit", "last_exit_text", "runs", "last_activity", "next_run", "plist", "skill", "logs",
-        "heartbeat", "cwd", "program", "description")}
+        "heartbeat", "cwd", "program", "description", "ok_exit_codes")}
     return (
         f"Diagnose this agent. The dashboard flagged it as {a['status'].upper()}: {a['reason']}\n\n"
         f"Current snapshot:\n{json.dumps(keep, indent=2, default=str)}\n\n"
         f"Start by inspecting its process (if any), its {SCHEDULER} state, and the tail of its logs and "
-        "script. Explain what is wrong and why, and what to do about it."
+        "script. Some scripts exit non-zero on purpose, for example to report findings, so read the script's own "
+        "documentation before you call a non-zero exit a failure. If it ran as designed, say so plainly and "
+        "tell the user they can mark that exit code as OK in the agent's Details tab. Explain what is wrong "
+        "(if anything) and why, and what to do about it."
     )
 
 

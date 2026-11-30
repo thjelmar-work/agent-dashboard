@@ -162,6 +162,16 @@ class Status(unittest.TestCase):
         for code in (0, 267011, 267014):
             self.assertEqual(agent(task(triggers=[DAILY], last=ago(hours=2), result=code))["status"], "ok", code)
 
+    def test_exit_code_marked_ok(self):
+        t = task(triggers=[DAILY], last=ago(hours=2), result=1)
+        self.assertEqual(agent(t)["status"], "failed")
+        a = agent(t, ov={"ok_exit_codes": [1]})
+        self.assertEqual(a["status"], "ok")
+        self.assertIn("marked as OK", a["reason"])
+        self.assertEqual(agent(task(triggers=[DAILY], last=ago(hours=2), result=2), ov={"ok_exit_codes": [1]})["status"], "failed")
+        self.assertEqual(agent(t, ov={"ok_exit_codes": ["1"]})["status"], "ok")   # numbers saved as text still work
+        self.assertEqual(a["ok_exit_codes"], [1])
+
     def test_never_run(self):
         a = agent(task(triggers=[DAILY], last="1999-11-30T00:00:00", result=267011))
         self.assertEqual(a["status"], "ok")

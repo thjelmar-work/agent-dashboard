@@ -428,8 +428,11 @@ def status_for(task: dict, now: dt.datetime, wake: float, hb: float | None, ov: 
         if running_secs is not None and running_secs > max_run:
             return "stuck", f"Running for {human_duration(running_secs)}; expected to finish within {human_duration(max_run)}.", running_secs
         return "running", f"Running for {human_duration(running_secs or 0)}.", running_secs
-    if is_failure(code):
+    ok_codes = {int(x) & 0xFFFFFFFF for x in (ov.get("ok_exit_codes") or []) if str(x).lstrip("-").isdigit()}
+    if is_failure(code) and (int(code) & 0xFFFFFFFF) not in ok_codes:
         return "failed", f"Last run ended with {result_text(code)}.", None
+    if is_failure(code):  # a code the user marked as fine, such as a report that exits 1 when it has findings
+        return "ok", f"Last run ended with {result_text(code)}, which is marked as OK for this agent.", None
     # A configured heartbeat overrides the task's own last run time.
     ref = hb if hb else (last.timestamp() if last else None)
     if gap and ref:
@@ -481,7 +484,7 @@ def build_agent(task: dict, ov: dict, now: dt.datetime, wake: float, procs: list
         "status": status, "reason": reason, "schedule": sched["schedule"],
         "pid": proc["pid"] if proc else None, "running_secs": running_secs,
         "last_exit": int(code) & 0xFFFFFFFF if code is not None else None,
-        "last_exit_text": result_text(code),
+        "last_exit_text": result_text(code), "ok_exit_codes": ov.get("ok_exit_codes") or [],
         "runs": None,
         "last_activity": last.isoformat(timespec="seconds") if last else None,
         "next_run": nxt.isoformat(timespec="seconds") if nxt and task.get("state") != "Disabled" else None,

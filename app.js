@@ -306,13 +306,14 @@ function pDetails(a, b) {
   <div class="lab" style="margin-top:18px">Timing check</div><p class="sub" style="font-size:12px;margin:0 0 8px">Name a file this agent updates on each run. The dashboard flags it late when the file goes stale.</p>
   <label class="fld"><span>Heartbeat file</span><input id="hb" value="${esc((a.heartbeat || []).join(', '))}" placeholder="${WINP() ? 'C:\path\to\file or folder' : '/path/to/file or folder'}"></label>
   <label class="fld"><span>Stuck after (seconds, optional)</span><input id="mr" type="number" min="60" placeholder="Default: 2× interval, at least 1 hour"></label>
+  <label class="fld"><span>Exit codes that mean OK (optional)</span><input id="okc" value="${esc((a.ok_exit_codes || []).join(', '))}" placeholder="For example 1, if this job exits 1 to report findings"></label>
   <label class="fld"><span>Late after (seconds, optional)</span><input id="la" type="number" min="60" placeholder="Default: 2× interval + 20 min. Sleep time doesn't count."></label>
   <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12px"><input type="checkbox" id="se" ${a.sends_email ? 'checked' : ''}> This agent sends email (ask before Run or Restart)</label>
   <button class="btn pri" id="savecfg">Save</button> <span class="sub" id="cfgmsg" style="font-size:12px"></span>` : '');
   let dt; $('#pdesc').oninput = e => { a.description = e.target.value; clearTimeout(dt); dt = setTimeout(() => api('/api/describe', {id: a.id, text: e.target.value}), 400); };
   const mute = document.createElement('div'); mute.innerHTML = `<label style="display:flex;gap:8px;align-items:center;margin:14px 0 0;font-size:12px"><input type="checkbox" id="nmute" ${notifCfg.muted.includes(a.id) ? '' : 'checked'}> Notify me when this agent has a problem</label>`; b.appendChild(mute);
   $('#nmute').onchange = async e => { const r = await api('/api/notifications', {mute_id: a.id, mute: !e.target.checked}); notifCfg = r.settings; };
-  const s = $('#savecfg'); if (s) s.onclick = async () => { const r = await api('/api/config', {id: a.id, heartbeat: $('#hb').value, max_run_secs: $('#mr').value, late_after_secs: $('#la').value, sends_email: $('#se').checked}); $('#cfgmsg').textContent = r.message; if (r.ok) load(); };
+  const s = $('#savecfg'); if (s) s.onclick = async () => { const r = await api('/api/config', {id: a.id, heartbeat: $('#hb').value, max_run_secs: $('#mr').value, late_after_secs: $('#la').value, ok_exit_codes: $('#okc').value, sends_email: $('#se').checked}); $('#cfgmsg').textContent = r.message; if (r.ok) load(); };
 }
 
 // ---------------------------------------------------------------- Claude chat (streamed)

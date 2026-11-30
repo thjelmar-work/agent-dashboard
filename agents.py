@@ -350,7 +350,7 @@ def _launchd_agent(label, path, plist, ov, is_disabled, now) -> dict:
         reason = f"Running for {human_duration(elapsed)}; expected to finish within {human_duration(max_run)}."
     elif pid:
         status, reason = "running", f"Running for {human_duration(elapsed or 0)}."
-    elif last_exit not in (None, 0):
+    elif last_exit not in (None, 0, *(ov.get("ok_exit_codes") or [])):
         status, reason = "failed", f"Last run exited with code {last_exit}."
     elif interval and not keep_alive and last_hb:
         age = now.timestamp() - max(last_hb, wake_time())  # sleep time doesn't count
@@ -373,6 +373,7 @@ def _launchd_agent(label, path, plist, ov, is_disabled, now) -> dict:
         "name": ov.get("name") or label.split(".", 2)[-1].replace(".", " ").replace("-", " ").title(),
         "status": status, "reason": reason, "schedule": schedule,
         "pid": pid, "running_secs": elapsed, "last_exit": last_exit, "runs": runs,
+        "ok_exit_codes": ov.get("ok_exit_codes") or [],
         "last_activity": fmt_ts(last_activity),
         "next_run": fmt_ts(expected_next.timestamp()) if expected_next else (
             fmt_ts(last_hb + int(interval)) if interval and last_hb and not keep_alive else None),

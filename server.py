@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -188,6 +189,10 @@ class Handler(BaseHTTPRequestHandler):
                 fields["max_run_secs"] = int(body["max_run_secs"])
             if body.get("late_after_secs") not in (None, ""):
                 fields["late_after_secs"] = int(body["late_after_secs"])
+            codes = [c for c in re.split(r"[,\s]+", str(body.get("ok_exit_codes") or "")) if c]
+            if not all(re.fullmatch(r"-?\d+", c) for c in codes):
+                return self._json({"ok": False, "message": "Exit codes must be numbers, separated by commas."}, 400)
+            fields["ok_exit_codes"] = [int(c) for c in codes] or None
             agents.save_config_for(a["label"], **fields)
             return self._json({"ok": True, "message": "Saved."})
         if u.path == "/api/find":

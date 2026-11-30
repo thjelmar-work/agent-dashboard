@@ -55,6 +55,18 @@ class MacPath(unittest.TestCase):
         self.assertEqual(found[0]["runs"], 7)
         self.assertEqual(found[0]["schedule"], "every 15 minutes")
 
+    def test_launchd_ok_exit_codes(self):
+        a = self.agents
+        with tempfile.TemporaryDirectory() as tmp:
+            plist = Path(tmp) / "com.example.report.plist"
+            plist.write_bytes(plistlib.dumps({"Label": "com.example.report", "StartInterval": 900, "ProgramArguments": ["/bin/echo"]}))
+            printed = "state = not running\n\tlast exit code = 1\n\truns = 2\n"
+            fake = lambda cmd, timeout=10: (0, printed) if cmd[:2] == ["launchctl", "print"] else (0, "")
+            with mock.patch.object(a, "LAUNCH_DIR", Path(tmp)), mock.patch.object(a, "run", fake):
+                self.assertEqual(a.discover_launchd({})[0]["status"], "failed")
+                found = a.discover_launchd({"agents": {"com.example.report": {"ok_exit_codes": [1]}}})
+        self.assertEqual(found[0]["status"], "ok")
+
     def test_mac_actions_use_launchctl(self):
         a = self.agents
         calls = []
