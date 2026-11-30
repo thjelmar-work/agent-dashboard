@@ -376,11 +376,11 @@ function wire(root) {
 
 // ---------------------------------------------------------------- add dialog
 let ad = null;
-function addDialog(kind) { ad = {step: kind ? 2 : 1, kind: kind || null, q: '', results: null, pick: null, find: null, err: ''}; if (ad.step === 2) adSearch(); adRender(true); }
+function addDialog(kind) { ad = {step: kind ? 2 : 1, kind: kind || null, q: '', results: null, pick: null, find: null, err: '', helpers: false, hiddenCount: 0, helperCount: 0}; if (ad.step === 2) adSearch(); adRender(true); }
 let searchTimer;
 async function adSearch() {
-  const kind = ad.kind, qq = ad.q; const r = await api(`/api/search?kind=${kind}&q=${encodeURIComponent(qq)}`);
-  if (!ad || ad.kind !== kind || ad.q !== qq) return; ad.results = r.results; adRender();
+  const kind = ad.kind, qq = ad.q; const r = await api(`/api/search?kind=${kind}&q=${encodeURIComponent(qq)}&helpers=${ad.helpers ? 1 : 0}`);
+  if (!ad || ad.kind !== kind || ad.q !== qq) return; ad.results = r.results; ad.hiddenCount = r.hidden || 0; ad.helperCount = r.helpers || 0; adRender();
 }
 function adRender(first) {
   const hadQ = document.activeElement && document.activeElement.id === 'adq', caret = hadQ ? document.activeElement.selectionStart : 0;
@@ -393,8 +393,9 @@ function adRender(first) {
   if (ad.step === 2) {
     const res = ad.results;
     body = `<h3 style="margin:0 0 10px;font-size:16px">Find the ${k}</h3><label class="fld"><span>Name or what it does</span><input id="adq" value="${esc(ad.q)}" placeholder="Try: report, sync, qa" autocomplete="off"></label>
-    <div class="sub" style="font-size:12px;margin-bottom:6px">${res == null ? 'Searching…' : res.length ? res.length + ' found in your skills and projects' : 'Nothing matched.'}</div>
-    ${(res || []).map((x, i) => `<div class="res" data-pick="${i}"><div style="flex:1;min-width:0"><b style="font-weight:600">${esc(x.name)}</b> ${x.version ? `<span class="tagc">v${esc(x.version)}</span>` : ''}<div class="sub" style="font-size:12px">${esc(x.description)}</div><div class="p">${esc(x.path)}</div></div><button class="btn pri">Select</button></div>`).join('')}
+    <div class="sub" style="font-size:12px;margin-bottom:6px">${res == null ? 'Searching…' : res.length ? res.length + (k === 'skill' ? ' found on this computer' : ' found in your skills and projects') : 'Nothing matched.'}</div>
+    ${(res || []).map((x, i) => `<div class="res" data-pick="${i}"><div style="flex:1;min-width:0"><b style="font-weight:600">${esc(x.name)}</b> ${x.version ? `<span class="tagc">v${esc(x.version)}</span>` : ''}${x.plugin ? `<span class="tagn">plugin${x.members.length > 1 ? ' · ' + x.members.length + ' skills' : ''}</span>` : (x.source ? `<span class="sub" style="font-size:11px"> from ${esc(x.source)}${x.older ? ' · newest of ' + (x.older + 1) + ' copies' : ''}</span>` : '')}<div class="sub" style="font-size:12px">${esc(x.description)}</div>${x.plugin && x.members.length > 1 ? `<div class="sub" style="font-size:11px">Includes: ${esc(x.members.slice(0, 6).join(', '))}${x.members.length > 6 ? ' and ' + (x.members.length - 6) + ' more' : ''}</div>` : ''}<div class="p">${esc(x.path)}</div></div><div style="display:flex;gap:6px"><button class="btn pri">Select</button>${k === 'skill' && x.key ? `<button class="btn" data-hide="${i}" title="Hide this suggestion">Hide</button>` : ''}</div></div>`).join('')}
+    ${k === 'skill' && res ? `<div class="row" style="margin-top:8px;font-size:12px;gap:14px">${ad.helperCount || ad.helpers ? `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="adhelp" ${ad.helpers ? 'checked' : ''}> Show helper skills (${ad.helperCount})</label>` : ''}${ad.hiddenCount ? `<a href="#" id="adrestore" style="color:var(--accent)">Restore ${ad.hiddenCount} hidden</a>` : ''}</div><div class="sub" style="font-size:11px;margin-top:4px">Helper skills are ones that only other skills use. Adding a plugin adds one entry for it, not each skill inside.</div>` : ''}
     ${ad.find ? findBox() : `<div class="row" style="margin-top:10px"><button class="btn" id="adclaude">${I.sparkles} Can't find it? Ask Claude to find it</button><span class="sub" style="font-size:12px">Claude searches your skills and project folders for it.</span></div>${ad.err ? `<div class="err">${esc(ad.err)}</div>` : ''}`}
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="adback">Back</button><button class="btn" id="adcancel">Cancel</button></div>`;
   }
@@ -406,6 +407,9 @@ function adRender(first) {
   m.innerHTML = `<div class="wide">${body}</div>`;
   m.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { ad.kind = b.dataset.k; ad.step = 2; ad.results = null; adSearch(); adRender(true); });
   m.querySelectorAll('[data-pick]').forEach(r => r.onclick = () => { ad.pick = ad.results[+r.dataset.pick]; ad.step = 3; adRender(); });
+  m.querySelectorAll('[data-hide]').forEach(b => b.onclick = async e => { e.stopPropagation(); await api('/api/skills/hide', {key: ad.results[+b.dataset.hide].key}); ad.results = null; adRender(); adSearch(); });
+  const hp = $('#adhelp'); if (hp) hp.onchange = () => { ad.helpers = hp.checked; ad.results = null; adRender(); adSearch(); };
+  const rs = $('#adrestore'); if (rs) rs.onclick = async e => { e.preventDefault(); await api('/api/skills/restore', {}); ad.results = null; adRender(); adSearch(); };
   m.querySelectorAll('[data-found]').forEach(r => r.onclick = () => { ad.pick = ad.find.found; ad.step = 3; adRender(); });
   const q2 = $('#adq'); if (q2 && hadQ) { q2.focus(); q2.setSelectionRange(caret, caret); }
   if (q2) { q2.oninput = () => { ad.q = q2.value; ad.err = ''; ad.results = null; clearTimeout(searchTimer); searchTimer = setTimeout(adSearch, 250); }; if (first) q2.focus(); }

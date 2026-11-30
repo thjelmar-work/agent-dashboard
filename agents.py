@@ -436,7 +436,10 @@ def _frontmatter(path: str) -> dict:
         for line in m.group(1).splitlines():
             if ":" in line:
                 k, v = line.split(":", 1)
-                out[k.strip()] = v.strip()
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                    v = v[1:-1]  # drop quotes around a value
+                out[k.strip()] = v
     return out
 
 
@@ -709,6 +712,244 @@ def _plugin_version_file(p: Path) -> str | None:
 
 def _desc_from_skill(md: Path) -> str:
     return _frontmatter(str(md)).get("description", "")[:160]
+
+
+# ------------------------------------------------------- skills found on this computer
+
+SKILL_SKIP_DIRS = {".trash", "node_modules", ".git", "__pycache__", "cache"}
+
+
+def _skill_dirs_under(root: Path, max_depth: int = 4):
+    """Folders under root that hold a SKILL.md, skipping trash, caches and temp copies."""
+    if not root.is_dir():
+        return
+    stack = [(root, 0)]
+    while stack:
+        d, depth = stack.pop()
+        if (d / "SKILL.md").exists():
+            yield d
+            continue
+        if depth >= max_depth:
+            continue
+        try:
+            kids = sorted(c for c in d.iterdir() if c.is_dir())
+        except OSError:
+            continue
+        for c in kids:
+            if c.name in SKILL_SKIP_DIRS or c.name.startswith("temp_"):
+                continue
+            stack.append((c, depth + 1))
+
+
+def _is_helper(md: Path) -> bool:
+    """Claude marks a skill that only other skills use with user-invocable: false."""
+    return _frontmatter(str(md)).get("user-invocable", "").strip().lower() == "false"
+
+
+def _skill_item(d: Path, source: str) -> dict:
+    md = d / "SKILL.md"
+    fm = _frontmatter(str(md))
+    real = str(d.resolve())
+    vf = _plugin_version_file(d.resolve())
+    ver = None
+    if vf:
+        try:
+            ver = str(json.loads(Path(vf).read_text(encoding="utf-8")).get("version"))
+        except (OSError, ValueError):
+            pass
+    name = fm.get("name") or d.name
+    return {"key": "skill:" + name.lower(), "name": name, "kind": "skill", "path": real,
+            "description": fm.get("description", "")[:160], "version": ver, "version_file": vf,
+            "source": source, "plugin": False, "members": [], "helper": _is_helper(md)}
+
+
+def _installed_plugins() -> list[dict]:
+    """Plugins Claude Code reports as installed and enabled, each as one item that lists its skills."""
+    claude = HOME / ".claude"
+    try:
+        data = json.loads((claude / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    try:
+        enabled = json.loads((claude / "settings.json").read_text(encoding="utf-8")).get("enabledPlugins", {})
+    except (OSError, ValueError):
+        enabled = {}
+    out = []
+    plugins = data.get("plugins", data) if isinstance(data, dict) else {}
+    for pid, entries in plugins.items():
+        if enabled.get(pid) is False:
+            continue
+        for e in (entries if isinstance(entries, list) else [entries]):
+            path = Path((e or {}).get("installPath", "")) if isinstance(e, dict) else Path("")
+            if not path.is_dir():
+                continue
+            skills = list(_skill_dirs_under(path / "skills", 2)) + ([path] if (path / "SKILL.md").exists() else [])
+            if not skills:
+                continue  # a plugin with no skills (tools only) isn't a skill
+            meta = {}
+            vf = path / ".claude-plugin" / "plugin.json"
+            try:
+                meta = json.loads(vf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            name = meta.get("name") or pid.split("@")[0]
+            members = [(_frontmatter(str(s / "SKILL.md")).get("name") or s.name, _is_helper(s / "SKILL.md")) for s in skills]
+            shown = [n for n, h in members if not h]
+            out.append({"key": "plugin:" + name.lower(), "name": name, "kind": "skill", "path": str(path.resolve()),
+                        "description": (meta.get("description") or _desc_from_skill(skills[0] / "SKILL.md"))[:160],
+                        "version": str(meta["version"]) if meta.get("version") else None,
+                        "version_file": str(vf) if vf.exists() else None, "source": "plugin", "plugin": True,
+                        "members": sorted(shown or [n for n, _ in members]), "helper": not shown,
+                        "all_members": sorted(n for n, _ in members)})
+    return out
+
+
+def _claude_app_skill_roots() -> list[Path]:
+    """Where the Claude desktop app keeps the skills it manages for your account."""
+    roots: list[Path] = []
+    if IS_WIN:
+        local = Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData/Local")
+        roam = Path(os.environ.get("APPDATA") or HOME / "AppData/Roaming")
+        for base in (local / "Claude-Data", roam / "Claude", local / "Claude"):
+            roots += [Path(p) for p in glob.glob(str(base / "**" / "skills-plugin"), recursive=True)]
+        pkg = local / "Packages" / "*Claude*" / "LocalCache" / "Roaming" / "Claude" / "**" / "skills-plugin"
+        roots += [Path(p) for p in glob.glob(str(pkg), recursive=True)]
+    else:
+        base = HOME / "Library" / "Application Support" / "Claude"
+        roots += [Path(p) for p in glob.glob(str(base / "**" / "skills-plugin"), recursive=True)]
+    return roots
+
+
+def skill_candidates() -> list[dict]:
+    """Every skill or skill plugin that looks installed here, one entry each. Hidden and already-added
+    ones are removed by the caller. Skills that ship inside an installed plugin are listed under that
+    plugin, never on their own, so a plugin's helper skills don't show up as separate choices."""
+    plugins = _installed_plugins()
+    in_plugin = {n.lower() for p in plugins for n in p.get("all_members", [])} | {p["name"].lower() for p in plugins}
+    plugin_paths = [Path(p["path"]) for p in plugins]
+    raw: list[dict] = []
+
+    def add(item: dict, root: Path) -> None:
+        if item["name"].lower() in in_plugin:
+            return
+        item["root"] = str(root)  # folders above this don't count when judging whether a copy is scratch
+        p = Path(item["path"])
+        if any(pp == p or pp in p.parents for pp in plugin_paths):
+            return
+        raw.append(item)
+
+    for d in _skill_dirs_under(HOME / ".claude" / "skills", 4):
+        add(_skill_item(d, "your skills"), HOME / ".claude" / "skills")
+    for root in CODE_ROOTS:
+        for d in _walk(root, 5):
+            if (d / "SKILL.md").exists():
+                add(_skill_item(d, "a project"), root)
+            for sub in _skill_dirs_under(d / ".claude" / "skills", 2):
+                add(_skill_item(sub, "a project"), root)
+    for root in _claude_app_skill_roots():
+        for d in _skill_dirs_under(root, 7):
+            add(_skill_item(d, "the Claude app"), root)
+    return plugins + _newest_copies(raw)
+
+
+SOURCE_RANK = {"your skills": 0, "a project": 1, "the Claude app": 2}
+# Folder names that hold throwaway copies: worker clones, release snapshots, scratch areas.
+SCRATCH_NAMES = {"workers", "scratch", "scratchpad", "release", "release-watch", "stage", "staging", "snap", "snapshot",
+                 "snapshots", "drill", "ref", "base", "rig", "tmp", "temp", "backup", "backups", "old", "archive",
+                 "worktree", "worktrees"}
+
+
+def version_key(v) -> tuple[int, ...]:
+    """'1.0.34' -> (1, 0, 34), so 1.0.34 sorts above 1.0.9. A missing or odd version sorts lowest."""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)", str(v or "").strip())
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
+def _looks_like_scratch(path: str, root: str = "") -> bool:
+    """True if a folder below the scanned root looks like a worker clone, snapshot or scratch area."""
+    try:
+        parts = Path(path).relative_to(root).parts if root else Path(path).parts
+    except ValueError:
+        parts = Path(path).parts
+    return any(p in SCRATCH_NAMES or "clone" in p or p.endswith(("-wt", "-worktree")) for p in (x.lower() for x in parts))
+
+
+def _newest_copies(items: list[dict]) -> list[dict]:
+    """One entry per skill name: the newest copy. Newest means the highest version; if versions tie, prefer a
+    copy that isn't in a scratch or snapshot folder, then the most recently edited, then the more
+    personal source. `older` counts the other copies that were left out."""
+    groups: dict[str, dict[str, dict]] = {}
+    for it in items:
+        groups.setdefault(it["name"].lower(), {})[it["path"]] = it  # the same folder reached twice counts once
+
+    def edited(it: dict) -> float:
+        try:
+            return os.path.getmtime(Path(it["path"]) / "SKILL.md")
+        except OSError:
+            return 0.0
+
+    out = []
+    for copies in groups.values():
+        best = max(copies.values(), key=lambda i: (version_key(i["version"]), not _looks_like_scratch(i["path"], i.get("root", "")),
+                                                   edited(i), -SOURCE_RANK.get(i["source"], 9)))
+        out.append({**{k: v for k, v in best.items() if k != "root"}, "older": len(copies) - 1})
+    return out
+
+
+def _write_config(cfg: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    tmp.replace(CONFIG_PATH)
+
+
+def hidden_skills() -> set[str]:
+    return set(load_config().get("hidden_skills") or [])
+
+
+def set_skill_hidden(key: str, hide: bool = True) -> None:
+    cfg = load_config()
+    keys = set(cfg.get("hidden_skills") or [])
+    (keys.add if hide else keys.discard)(key)
+    cfg["hidden_skills"] = sorted(keys)
+    _write_config(cfg)
+
+
+def restore_hidden_skills() -> None:
+    cfg = load_config()
+    cfg.pop("hidden_skills", None)
+    _write_config(cfg)
+
+
+def search_skills(q: str, helpers: bool = False, limit: int = 40) -> dict:
+    """Skills to offer in the Add dialog: what's installed here, minus what's already added, hidden,
+    or (unless asked for) a helper that only other skills use."""
+    try:
+        reg = json.loads(REGISTRY_PATH.read_text(encoding="utf-8")).get("items", [])
+    except (OSError, ValueError):
+        reg = []
+    taken_paths = {i["path"] for i in reg}
+    taken_names = {i["name"].lower() for i in reg}
+    hidden = hidden_skills()
+    cands = [c for c in skill_candidates() if c["path"] not in taken_paths and c["name"].lower() not in taken_names]
+    n_hidden = sum(1 for c in cands if c["key"] in hidden)
+    cands = [c for c in cands if c["key"] not in hidden]
+    n_helpers = sum(1 for c in cands if c["helper"])
+    if not helpers:
+        cands = [c for c in cands if not c["helper"]]
+    ql = [w for w in re.split(r"\W+", q.lower()) if w]
+
+    def score(it):
+        hay = (it["name"] + " " + it["description"] + " " + " ".join(it["members"]) + " " + it["path"]).lower()
+        name = it["name"].lower()
+        if not ql:
+            return 1
+        if not all(w in hay for w in ql):
+            return 0
+        return 3 + sum(2 for w in ql if w in name)
+
+    ranked = sorted(((score(i), i) for i in cands), key=lambda t: (-t[0], not t[1]["plugin"], t[1]["name"].lower()))
+    return {"results": [i for sc, i in ranked if sc][:limit], "hidden": n_hidden, "helpers": n_helpers}
 
 
 def search(kind: str, q: str, limit: int = 12) -> list[dict]:

@@ -113,7 +113,10 @@ class Handler(BaseHTTPRequestHandler):
             rng = min(max(int((q.get("range") or ["86400"])[0]), 3600), 30 * 86400)
             return self._json(history.timeline(rng))
         if u.path == "/api/search":
-            return self._json({"results": agents.search((q.get("kind") or ["skill"])[0], (q.get("q") or [""])[0])})
+            kind, text = (q.get("kind") or ["skill"])[0], (q.get("q") or [""])[0]
+            if kind == "skill":
+                return self._json(agents.search_skills(text, helpers=(q.get("helpers") or ["0"])[0] == "1"))
+            return self._json({"results": agents.search(kind, text)})
         if u.path == "/api/analytics":
             aid = (q.get("id") or [""])[0]
             rng = min(max(int((q.get("range") or ["86400"])[0]), 3600), 30 * 86400)
@@ -153,6 +156,12 @@ class Handler(BaseHTTPRequestHandler):
             if ok and body.get("note"):
                 agents.save_note(rid, body["note"])
             return self._json({"ok": ok, "message": msg, "id": rid}, 200 if ok else 400)
+        if u.path == "/api/skills/hide":
+            agents.set_skill_hidden(str(body.get("key", ""))[:200], bool(body.get("hide", True)))
+            return self._json({"ok": True})
+        if u.path == "/api/skills/restore":
+            agents.restore_hidden_skills()
+            return self._json({"ok": True})
         if u.path == "/api/update/check":
             return self._json(updater.check(force=True))
         if u.path == "/api/update/install":

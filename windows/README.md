@@ -60,6 +60,16 @@ Task Scheduler doesn't keep a task's output, so the **Logs** tab is empty until 
 
 Claude scheduled tasks are read from `scheduled-tasks.json`. On the Windows Claude app this was found under `%LOCALAPPDATA%\Claude-Data\<id>\claude-code-sessions\`. Set `tasks_json` if yours is elsewhere.
 
+## Adding skills
+
+Select **+ Add**, then **A skill**. The dialog lists **Found on this computer**: installed and enabled Claude plugins, the skills in `%USERPROFILE%\.claude\skills`, the Claude app's own skills, and skills in your project folders. Nothing is added until you select it, so a skill that was only installed to support another one doesn't land on your dashboard by accident.
+
+- A plugin shows as one entry with an **Includes** line. Adding it adds one entry, not each skill inside it.
+- Helper skills (the ones Claude marks as used only by other skills) are hidden unless you select **Show helper skills**.
+- If the same skill exists in several folders (release snapshots, worker clones, older builds), only the newest copy is listed: the highest version, then a copy outside scratch and snapshot folders, then the most recently edited. The row says "newest of N copies".
+- **Hide** removes a suggestion for good. **Restore** brings hidden ones back.
+- If your skill isn't listed, search by name, select **Ask Claude to find it**, or add `"code_roots": ["C:\\path\\to\\projects"]` to `config.json` so project folders outside the usual ones are searched.
+
 ## Statuses
 
 | Status | Meaning on Windows |
