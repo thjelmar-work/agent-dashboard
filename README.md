@@ -2,7 +2,7 @@
 
 A small Windows app that shows your scheduled jobs and Claude scheduled tasks in one window. It flags the ones that failed, are late, or are stuck, sends a notification when one breaks, and lets you run, stop, turn off, and diagnose them.
 
-It runs only on your PC. It needs no administrator rights and sends no data anywhere.
+It runs on your PC and needs no administrator rights. It only looks at things unless you click a button. Apart from checking GitHub for updates, it sends nothing anywhere unless you click **Diagnose with Claude**, which sends that agent's details to Claude through your own Claude Code account.
 
 ## Install
 

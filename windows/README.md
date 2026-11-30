@@ -29,6 +29,16 @@ To turn them off, open **Settings** and clear **Send notifications**, or clear o
 
 The app checks the project's GitHub Releases about every six hours. When there's a newer version, **Settings** shows **Update and restart** and the tray menu shows "Update available". Nothing installs until you click it. The app downloads only from the project's own releases over HTTPS and refuses a file whose SHA-256 checksum doesn't match. The version number is in the bottom bar. To stop checking, add `"updates": {"check": false}` to `config.json`.
 
+## What leaves your PC
+
+Almost nothing. The dashboard, history, notes, and settings stay on your PC, and the server answers only on `127.0.0.1`. Three things connect outside:
+
+1. **Update checks.** About every six hours the app asks GitHub for the newest release (`https://api.github.com/repos/<repo>/releases/latest`). If you click **Update and restart**, it also downloads the new version from `github.com`. GitHub sees your PC's IP address and the user agent `AgentDashboard-updater`. The app sends no personal or agent data. To turn this off, add `"updates": {"check": false}` to `%USERPROFILE%\.agent-dashboard\config.json`.
+2. **Diagnose with Claude.** When you click it, the app runs `claude -p` with read-only tools. That agent's details go to Claude through your own Claude Code sign-in: its name, status, schedule, command line, file paths, and whatever log lines or script files Claude reads while investigating. Your Claude Code account and organization settings cover it.
+3. **Ask Claude to find it** (in the **Add** dialog). It sends your search words to Claude, and Claude reads file names and short descriptions under your skills and project folders.
+
+Nothing else leaves your PC.
+
 ## What it lists
 
 Task Scheduler tasks (outside `\Microsoft\`) whose action runs `python`, `pythonw`, `py`, `node`, `claude`, `pwsh`, `powershell`, `cmd`, `wscript`, `cscript`, or a program under your profile folder. Vendor tasks (OneDrive, Google, Edge, Adobe, and similar) are skipped. To change that, add lists to `%USERPROFILE%\.agent-dashboard\config.json`:
