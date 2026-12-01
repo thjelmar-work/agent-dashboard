@@ -152,6 +152,49 @@ class Status(unittest.TestCase):
         self.assertEqual(agent(t, procs=[proc])["status"], "stuck")
         self.assertEqual(agent(t, procs=[proc], ov={"max_run_secs": 6 * 3600})["status"], "running")
 
+    # --- keep-alive daemons (sign-in trigger, no execution time limit) ---
+    EVERY5 = dict(EVERY15, rep="PT5M")
+
+    def _daemon(self, hours=5, limit="PT0S", triggers=None, **kw):
+        t = task(state="Running", triggers=triggers or [LOGON, self.EVERY5], last=ago(hours=hours), result=267009, **kw)
+        t["limit"] = limit
+        proc = {"pid": 9, "name": "python.exe", "cmd": "python C:\\Users\\me\\job.py", "start": ago(hours=hours)}
+        return t, [proc]
+
+    def test_keep_alive_running_5h_is_running(self):
+        t, procs = self._daemon()
+        a = agent(t, procs=procs)
+        self.assertEqual(a["status"], "running")
+        self.assertTrue(a["keep_alive"])
+        t["limit"] = ""   # empty also means no limit
+        self.assertEqual(agent(t, procs=procs)["status"], "running")
+
+    def test_ordinary_task_over_limit_still_stuck(self):
+        t, procs = self._daemon(limit="PT72H")           # has a real time limit: not keep-alive
+        self.assertEqual(agent(t, procs=procs)["status"], "stuck")
+        t, procs = self._daemon(triggers=[self.EVERY5])  # no limit but no sign-in trigger
+        self.assertEqual(agent(t, procs=procs)["status"], "stuck")
+        t, procs = self._daemon()
+        del t["limit"]                                   # limit unknown: keep the old behaviour
+        self.assertEqual(agent(t, procs=procs)["status"], "stuck")
+
+    def test_keep_alive_override(self):
+        t, procs = self._daemon(limit="PT72H")
+        self.assertEqual(agent(t, procs=procs, ov={"keep_alive": True})["status"], "running")
+        t, procs = self._daemon()
+        self.assertEqual(agent(t, procs=procs, ov={"keep_alive": False})["status"], "stuck")
+
+    def test_keep_alive_late_when_heartbeat_quiet(self):
+        t, procs = self._daemon()
+        fresh = [(NOW - dt.timedelta(minutes=20)).timestamp()]
+        quiet = [(NOW - dt.timedelta(hours=4)).timestamp()]
+        ov = {"late_after_secs": 3 * 3600}
+        self.assertEqual(agent(t, procs=procs, ov=ov, hb=fresh)["status"], "running")
+        a = agent(t, procs=procs, ov=ov, hb=quiet)
+        self.assertEqual(a["status"], "late")
+        self.assertIn("heartbeat", a["reason"])
+        self.assertEqual(agent(t, procs=procs, ov=ov)["status"], "running")   # no heartbeat files: nothing to check
+
     def test_failed_with_code_1(self):
         a = agent(task(triggers=[DAILY], last=ago(hours=2), result=1))
         self.assertEqual(a["status"], "failed")

@@ -133,7 +133,8 @@ foreach ($t in Get-ScheduledTask) {
   $last = $null; $next = $null; $res = $null
   if ($i) { if ($i.LastRunTime) { $last = $i.LastRunTime.ToString('o') }; if ($i.NextRunTime) { $next = $i.NextRunTime.ToString('o') }; $res = $i.LastTaskResult }
   $tasks += [pscustomobject]@{ path = [string]$t.TaskPath; name = [string]$t.TaskName; state = [string]$t.State
-    last = $last; next = $next; result = $res; actions = $acts; triggers = $trs }
+    last = $last; next = $next; result = $res; actions = $acts; triggers = $trs
+    limit = [string]$t.Settings.ExecutionTimeLimit }
 }
 $want = @{}
 foreach ($n in $names) { $want[$n] = 1 }
@@ -408,6 +409,23 @@ def find_pid(task: dict, procs: list[dict]) -> dict | None:
     return sorted(hits, key=lambda p: p.get("start") or "")[0]
 
 
+def is_keep_alive(task: dict, ov: dict) -> bool:
+    """A daemon meant to run forever: a sign-in trigger and no execution time limit (PT0S or empty).
+
+    `"keep_alive": true/false` in the task's config override wins. A task record without a `limit`
+    field (limit unknown) is not assumed to be keep-alive.
+    """
+    if "keep_alive" in ov:
+        return bool(ov["keep_alive"])
+    if "limit" not in task:
+        return False
+    limit = task.get("limit")
+    if limit and not parse_duration(limit) == 0:
+        return False  # a real limit, or one we can't read
+    return any(t.get("enabled") is not False and "Logon" in str(t.get("type") or "")
+               for t in task.get("triggers") or [])
+
+
 def status_for(task: dict, now: dt.datetime, wake: float, hb: float | None, ov: dict,
                proc: dict | None, sched: dict) -> tuple[str, str, int | None]:
     """Decide status and reason. Returns (status, reason, running_secs)."""
@@ -424,6 +442,15 @@ def status_for(task: dict, now: dt.datetime, wake: float, hb: float | None, ov: 
 
     if state == "Disabled":
         return "off", "Turned off.", None
+    keep_alive = is_keep_alive(task, ov)
+    if state == "Running" and keep_alive:
+        # Never stuck from running time alone. A heartbeat that goes quiet still makes it late.
+        limit = ov.get("late_after_secs") or ((gap + GRACE_SECS) if gap else None)
+        if hb and limit:
+            age = now.timestamp() - max(hb, wake or 0)
+            if age > limit:
+                return "late", f"Running, but its heartbeat has been quiet for {human_duration(age)}.", running_secs
+        return "running", f"Running for {human_duration(running_secs or 0)}.", running_secs
     if state == "Running":
         if running_secs is not None and running_secs > max_run:
             return "stuck", f"Running for {human_duration(running_secs)}; expected to finish within {human_duration(max_run)}.", running_secs
@@ -492,6 +519,7 @@ def build_agent(task: dict, ov: dict, now: dt.datetime, wake: float, procs: list
         "cwd": act.get("wd") or None, "program": program,
         "sends_email": bool(ov.get("sends_email")), "description": ov.get("description", ""),
         "interval_secs": sched.get("repeat_secs"), "can_control": True,
+        "keep_alive": is_keep_alive(task, ov),
     }
 
 

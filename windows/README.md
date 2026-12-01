@@ -78,7 +78,9 @@ Select **+ Add**, then **A skill**. The dialog lists **Found on this computer**:
 | running | The task is running. |
 | failed | The last result isn't success. `0x1` means the script exited with code 1. A task that hasn't run yet, or that you stopped, isn't a failure. |
 | late | No run for longer than the schedule allows plus 20 minutes. Repeating tasks get twice their interval. Time your PC spent asleep doesn't count. Sign-in and startup tasks are never late. |
-| stuck | Running longer than twice its repeat interval (at least 1 hour). |
+| stuck | Running longer than twice its repeat interval (at least 1 hour). A keep-alive task is never stuck for running long. |
+
+A task counts as keep-alive when it has a sign-in trigger and no execution time limit (Task Scheduler's "Stop the task if it runs longer than" is off), or when its entry under `agents` in `config.json` sets `"keep_alive": true` (`false` turns this off). A keep-alive task shows as running however long it has been up. To catch a hung daemon, give it a `heartbeat` file list and a `late_after_secs`: the task shows as late when none of those files has changed for that long, even while it is running.
 
 ## Where your data lives
 
