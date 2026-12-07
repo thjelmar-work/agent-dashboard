@@ -258,6 +258,63 @@ def wake_time() -> float:
     return _cached("wake", 30, f) or 0.0
 
 
+# ------------------------------------------------------------- quiet days
+# Days nobody is at the computer (weekends, holidays). Runs due on those days don't count as missed,
+# and the time spent in them isn't counted toward an agent being late. Config, global or per agent:
+#   "quiet": {"days": ["sat", "sun"], "dates": ["2026-12-24", "2026-12-28..2026-12-31"]}
+
+_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def quiet_checker(*specs):
+    """Build f(date) -> bool from quiet specs, first one that is set wins (agent overrides global).
+    Returns None when nothing is configured."""
+    spec = next((s for s in specs if isinstance(s, dict) and s), None)
+    if not spec:
+        return None
+    days = {_DAYS.index(str(d).strip().lower()[:3]) for d in spec.get("days") or []
+            if str(d).strip().lower()[:3] in _DAYS}
+    exact, spans = set(), []
+    for item in spec.get("dates") or []:
+        try:
+            a, _, b = str(item).partition("..")
+            lo = dt.date.fromisoformat(a.strip())
+            hi = dt.date.fromisoformat(b.strip()) if b else lo
+            spans.append((lo, hi))
+        except ValueError:
+            continue
+    if not days and not spans:
+        return None
+
+    def is_quiet(d: dt.date) -> bool:
+        return d.weekday() in days or any(lo <= d <= hi for lo, hi in spans)
+    return is_quiet
+
+
+def quiet_secs(start_ts: float, end_ts: float, is_quiet) -> float:
+    """Seconds between two times that fall on quiet days."""
+    if not is_quiet or end_ts <= start_ts:
+        return 0.0
+    total = 0.0
+    t = dt.datetime.fromtimestamp(start_ts)
+    end = dt.datetime.fromtimestamp(end_ts)
+    while t < end:
+        midnight = dt.datetime.combine(t.date() + dt.timedelta(days=1), dt.time())
+        nxt = min(midnight, end)
+        if is_quiet(t.date()):
+            total += (nxt - t).total_seconds()
+        t = nxt
+    return total
+
+
+def prev_active_fire(match, now: dt.datetime, is_quiet) -> dt.datetime | None:
+    """The latest scheduled run before now that didn't fall on a quiet day."""
+    t = prev_fire(match, now)
+    while t is not None and is_quiet and is_quiet(t.date()):
+        t = prev_fire(match, t - dt.timedelta(minutes=1))
+    return t
+
+
 def disabled_labels() -> set[str]:
     _, out = run(["launchctl", "print-disabled", f"gui/{UID}"])
     return set(re.findall(r'"([^"]+)"\s*=>\s*(?:true|disabled)', out))
@@ -286,11 +343,12 @@ def discover_launchd(cfg: dict) -> list[dict]:
         if not label or label.startswith("com.example.agent-dashboard") or label.startswith(SKIP_PREFIXES):
             continue
         ov = overrides.get(label, {})
-        agents.append(_launchd_agent(label, path, plist, ov, label in disabled, now))
+        agents.append(_launchd_agent(label, path, plist, ov, label in disabled, now,
+                                     quiet_checker(ov.get("quiet"), cfg.get("quiet"))))
     return agents
 
 
-def _launchd_agent(label, path, plist, ov, is_disabled, now) -> dict:
+def _launchd_agent(label, path, plist, ov, is_disabled, now, is_quiet=None) -> dict:
     code, out = run(["launchctl", "print", f"gui/{UID}/{label}"])
     loaded = code == 0
     state = pid = None
@@ -337,7 +395,7 @@ def _launchd_agent(label, path, plist, ov, is_disabled, now) -> dict:
         pass
     elif calendar and not keep_alive:
         match = calendar_matcher(calendar)
-        expected_prev = prev_fire(match, now)
+        expected_prev = prev_active_fire(match, now, is_quiet)
         expected_next = next_fire(match, now)
 
     status, reason = "ok", "Healthy."
@@ -353,7 +411,8 @@ def _launchd_agent(label, path, plist, ov, is_disabled, now) -> dict:
     elif last_exit not in (None, 0, *(ov.get("ok_exit_codes") or [])):
         status, reason = "failed", f"Last run exited with code {last_exit}."
     elif interval and not keep_alive and last_hb:
-        age = now.timestamp() - max(last_hb, wake_time())  # sleep time doesn't count
+        since = max(last_hb, wake_time())  # sleep time doesn't count
+        age = now.timestamp() - since - quiet_secs(since, now.timestamp(), is_quiet)  # nor do quiet days
         limit = ov.get("late_after_secs") or (2 * int(interval) + GRACE_SECS)
         if age > limit:
             status = "late"
@@ -474,8 +533,10 @@ def discover_tasks(cfg: dict) -> list[dict]:
             schedule = f"Cron {cron}"
             match = cron_matcher(cron)
             if match:
-                prev, nxt = prev_fire(match, now), next_fire(match, now)
-                if enabled and prev and (now - prev).total_seconds() > GRACE_SECS and \
+                is_quiet = quiet_checker(cfg.get("agents", {}).get(tid, {}).get("quiet"), cfg.get("quiet"))
+                prev, nxt = prev_active_fire(match, now, is_quiet), next_fire(match, now)
+                due = max(prev.timestamp(), wake_time()) if prev else 0  # a run missed while asleep is due after wake
+                if enabled and prev and now.timestamp() - due > GRACE_SECS and \
                         (last is None or last < prev - dt.timedelta(seconds=60)):
                     status = "late"
                     reason = f"Was due {prev:%a %H:%M}; last run {last:%a %H:%M}." if last else f"Was due {prev:%a %H:%M}; never ran."
@@ -540,8 +601,9 @@ def discover_registry() -> list[dict]:
             if it.get("heartbeat") and status != "failed":
                 hb = file_activity(it["heartbeat"])
                 limit = it.get("max_age_secs")
-                if hb and limit and now - hb > limit:
-                    status, reason = "late", f"No heartbeat for {human_duration(now - hb)}; expected within {human_duration(limit)}."
+                age = now - hb - quiet_secs(hb, now, quiet_checker(it.get("quiet"), load_config().get("quiet"))) if hb else 0
+                if hb and limit and age > limit:
+                    status, reason = "late", f"No heartbeat for {human_duration(age)}; expected within {human_duration(limit)}."
                 elif status == "ok":
                     reason = "Heartbeat is fresh." if hb else "Registered. Heartbeat file has no activity yet."
         desc = it.get("description", "")
