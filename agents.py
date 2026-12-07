@@ -291,6 +291,42 @@ def quiet_checker(*specs):
     return is_quiet
 
 
+def get_quiet() -> dict:
+    """The global quiet days setting, cleaned up for the settings screen."""
+    q = load_config().get("quiet")
+    q = q if isinstance(q, dict) else {}
+    days = {str(d).strip().lower()[:3] for d in q.get("days") or []}
+    return {"days": [d for d in _DAYS if d in days], "dates": [str(x).strip() for x in q.get("dates") or [] if str(x).strip()]}
+
+
+def set_quiet(days, dates) -> dict:
+    """Validate and save the global quiet days. Raises ValueError with a message the user can read."""
+    if not isinstance(days, list) or not isinstance(dates, list) or len(dates) > 200:
+        raise ValueError("Quiet days must be a list of weekdays and a list of dates (up to 200).")
+    want = {str(d).strip().lower()[:3] for d in days}
+    if want - set(_DAYS):
+        raise ValueError("Weekdays must be mon, tue, wed, thu, fri, sat, or sun.")
+    clean = []
+    for item in dates:
+        a, _, b = str(item).strip().partition("..")
+        try:
+            lo = dt.date.fromisoformat(a.strip())
+            hi = dt.date.fromisoformat(b.strip()) if b.strip() else lo
+        except ValueError:
+            raise ValueError(f"'{item}' isn't a date. Use YYYY-MM-DD, or a range like 2026-12-28..2026-12-31.") from None
+        if hi < lo:
+            raise ValueError(f"The range {item} ends before it starts.")
+        clean.append(lo.isoformat() if lo == hi else f"{lo.isoformat()}..{hi.isoformat()}")
+    cfg = load_config()
+    quiet = {"days": [d for d in _DAYS if d in want], "dates": sorted(set(clean))}
+    if quiet["days"] or quiet["dates"]:
+        cfg["quiet"] = quiet
+    else:
+        cfg.pop("quiet", None)
+    _write_config(cfg)
+    return quiet
+
+
 def quiet_secs(start_ts: float, end_ts: float, is_quiet) -> float:
     """Seconds between two times that fall on quiet days."""
     if not is_quiet or end_ts <= start_ts:

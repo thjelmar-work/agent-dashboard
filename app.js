@@ -198,14 +198,40 @@ function unregister(id) {
 // ---------------------------------------------------------------- settings
 function settingsView(c) {
   const l = agents.filter(a => a.kind === 'launchd');
-  c.innerHTML = `<h2>Settings</h2><div id="updbox"></div><div id="notif"></div><div class="lab" style="margin-top:22px">Timing checks</div><p class="sub" style="max-width:640px;margin:6px 0 12px">A heartbeat is a file an agent updates on each run. With one, the dashboard can tell when a run is late. Without one, ${WINP() ? 'it uses the last run time from Task Scheduler' : 'it only checks the state launchd reports'}.</p>
+  c.innerHTML = `<h2>Settings</h2><div id="updbox"></div><div id="quiet"></div><div id="notif"></div><div class="lab" style="margin-top:22px">Timing checks</div><p class="sub" style="max-width:640px;margin:6px 0 12px">A heartbeat is a file an agent updates on each run. With one, the dashboard can tell when a run is late. Without one, ${WINP() ? 'it uses the last run time from Task Scheduler' : 'it only checks the state launchd reports'}.</p>
   <table><tr><th>Agent</th><th>Heartbeat file</th><th>Stuck after</th><th>Sends email</th><th></th></tr>${l.map(a => `<tr class="r" data-id="${esc(a.id)}"><td style="color:var(--ink)">${esc(a.name)}</td><td style="font:12px ui-monospace,Menlo,Consolas,monospace;color:${a.heartbeat.length ? 'var(--ink2)' : 'var(--late)'}">${a.heartbeat.length ? esc(a.heartbeat.join(', ')) : 'Not set'}</td><td>${a.interval_secs ? 'Default (2× interval)' : 'Never (always on)'}</td><td>${a.sends_email ? 'Yes' : 'No'}</td><td style="text-align:right"><button class="btn" data-set="${esc(a.id)}">Edit</button></td></tr>`).join('')}</table>
   <div class="lab" style="margin-top:22px">Where things are stored</div><dl><dt>Settings</dt><dd>~/.agent-dashboard/config.json</dd><dt>Registry</dt><dd>~/.agent-dashboard/registry.json</dd><dt>Notes</dt><dd>~/.agent-dashboard/notes.json</dd><dt>History</dt><dd>~/.agent-dashboard/history.db (30 days)</dd></dl>`;
-  drawNotif(); drawUpdate();
+  drawNotif(); drawUpdate(); loadQuiet();
   c.querySelectorAll('[data-set]').forEach(b => b.onclick = e => { e.stopPropagation(); open(b.dataset.set, 'details'); });
   c.querySelectorAll('tr.r').forEach(r => r.onclick = () => open(r.dataset.id, 'details'));
 }
 
+// Quiet days: weekdays and dates when nobody is at the computer, so runs due then aren't counted as missed.
+let quietCfg = {days: [], dates: []};
+async function loadQuiet() { try { quietCfg = await api('/api/quiet'); } catch (e) {} drawQuiet(); }
+async function saveQuiet(next) {
+  const r = await api('/api/quiet', next);
+  if (r.ok) { quietCfg = r.quiet; await load(); }   // load() refreshes the "late" flags
+  drawQuiet(); const m = $('#qmsg'); if (m) m.textContent = r.ok ? 'Saved.' : r.message;
+}
+function drawQuiet() {
+  const el = $('#quiet'); if (!el) return;
+  const names = {mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun'};
+  const days = Object.keys(names).map(d => `<label style="display:inline-flex;gap:6px;align-items:center;margin-right:14px;font-size:13px"><input type="checkbox" data-qd="${d}" ${quietCfg.days.includes(d) ? 'checked' : ''}>${names[d]}</label>`).join('');
+  const dates = quietCfg.dates.map((d, i) => `<span class="chip" style="display:inline-flex;gap:6px;align-items:center;margin:2px 6px 2px 0;padding:2px 8px;border:1px solid var(--line);border-radius:10px;font-size:12px">${esc(d.replace('..', ' to '))}<a href="#" data-qx="${i}" title="Remove" style="color:var(--mute);text-decoration:none">×</a></span>`).join('') || '<span class="sub" style="font-size:12px">No dates yet.</span>';
+  el.innerHTML = `<div class="lab" style="margin-top:18px">Quiet days</div>
+    <p class="sub" style="max-width:640px;margin:0 0 6px;font-size:12px">Days nobody is at the computer. A run due on a quiet day isn't counted as missed, and quiet days don't count toward an agent being late. An agent with its own <code>quiet</code> setting in <code>config.json</code> overrides this.</p>
+    <div style="margin:6px 0">${days}</div>
+    <div style="margin:6px 0">${dates}</div>
+    <div style="margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="sub" style="font-size:12px">From <input type="date" id="qfrom"></label><label class="sub" style="font-size:12px">To (optional) <input type="date" id="qto"></label><button class="btn" id="qadd">Add dates</button><span class="sub" id="qmsg" style="font-size:12px"></span></div>`;
+  el.querySelectorAll('[data-qd]').forEach(i => i.onchange = () => saveQuiet({days: [...el.querySelectorAll('[data-qd]')].filter(x => x.checked).map(x => x.dataset.qd), dates: quietCfg.dates}));
+  el.querySelectorAll('[data-qx]').forEach(a => a.onclick = e => { e.preventDefault(); saveQuiet({days: quietCfg.days, dates: quietCfg.dates.filter((_, i) => i !== +a.dataset.qx)}); });
+  $('#qadd').onclick = () => {
+    const f = $('#qfrom').value, t = $('#qto').value;
+    if (!f) { $('#qmsg').textContent = 'Pick a start date.'; return; }
+    saveQuiet({days: quietCfg.days, dates: [...quietCfg.dates, t && t !== f ? f + '..' + t : f]});
+  };
+}
 function drawUpdate() {
   const el = $('#updbox'); if (!el || !upd) return;
   const note = upd.notes ? `<div class="sub" style="white-space:pre-wrap;max-width:640px;font-size:12px;margin:4px 0 8px">${esc(upd.notes)}</div>` : '';

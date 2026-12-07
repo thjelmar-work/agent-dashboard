@@ -109,6 +109,8 @@ class Handler(BaseHTTPRequestHandler):
                                "strips": history.strips(24), "history_since": history.first_ts()})
         if u.path == "/api/notifications":
             return self._json({"settings": notify.settings(), "alerts": notify.alerts()})
+        if u.path == "/api/quiet":
+            return self._json(agents.get_quiet())
         if u.path == "/api/timeline":
             rng = min(max(int((q.get("range") or ["86400"])[0]), 3600), 30 * 86400)
             return self._json(history.timeline(rng))
@@ -167,6 +169,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/update/install":
             ok, msg = updater.install()
             return self._json({"ok": ok, "message": msg})
+        if u.path == "/api/quiet":
+            try:
+                return self._json({"ok": True, "quiet": agents.set_quiet(body.get("days", []), body.get("dates", []))})
+            except ValueError as e:
+                return self._json({"ok": False, "message": str(e)}, 400)
         if u.path == "/api/notifications":
             return self._json({"settings": notify.save_settings(body)})
         if u.path == "/api/notifications/test":
