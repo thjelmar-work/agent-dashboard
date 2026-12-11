@@ -2,7 +2,7 @@
 
 A small Windows app that shows your scheduled jobs and Claude scheduled tasks in one window. It flags the ones that failed, are late, or are stuck, sends a notification when one breaks, and lets you run, stop, turn off, and diagnose them.
 
-It runs on your PC and needs no administrator rights. It only looks at things unless you click a button. Apart from checking GitHub for updates, it sends nothing anywhere unless you click **Diagnose with Claude**, which sends that agent's details to Claude through your own Claude Code account.
+It runs on your PC and needs no administrator rights. It only looks at things unless you click a button. Apart from checking GitHub for updates (and, only if you turn on the optional Pokémon sprites in Settings, downloading each sprite once from GitHub), it sends nothing anywhere unless you click **Diagnose with Claude**, which sends that agent's details to Claude through your own Claude Code account.
 
 ## Install
 
