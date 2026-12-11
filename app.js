@@ -60,14 +60,23 @@ function setNote(id, text) {
 
 
 // ---------------------------------------------------------------- sprites (optional, off by default)
-// Each agent gets a Pokémon from its id. It hops (slower the lower its HP) while the agent is fine and stands still, tinted red, when late, failed or stuck.
+// Each agent gets a Pokémon from its id, and its state follows the agent:
+//   fine or running -> hops, slower the lower its HP        late -> paralysed: hops at half that speed, pulses yellow, sparks now and then
+//   failed or stuck -> fainted: still and red               quiet day (off hours) and fine -> asleep: still, with floating z's
 function dexOf(id) { let h = 5381; for (const ch of String(id)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 1 + h % 151; }
+function quietNow() {
+  const d = new Date(), iso = d.toLocaleDateString('en-CA'), day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][d.getDay()];
+  return quietCfg.days.includes(day) || quietCfg.dates.some(x => { const [lo, hi] = x.split('..'); return iso >= lo && iso <= (hi || lo); });
+}
+function spState(a) { return a.status === 'failed' || a.status === 'stuck' ? 'faint' : a.status === 'late' ? 'para' : a.status === 'ok' && quietNow() ? 'sleep' : 'hop'; }
+const BOLT = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M6 0 0 9h4l-1 7 7-10H6z"/></svg>';
 function spr(a, big) {
   if (!spriteCfg.enabled || a.status === 'off') return '';
-  const n = dexOf(a.id), down = PROBLEM.includes(a.status), cls = 'spr' + (big ? ' big' : '') + (down ? ' down' : ' hop');
-  const src = down && still[n] ? still[n] : `/api/sprite?n=${n}&t=${encodeURIComponent(TOKEN)}`;
-  const dur = (0.7 / Math.max(hpOf(a), 10) * 100).toFixed(2);   // full HP hops every 0.7 s; half HP every 1.4 s; floor of 10% HP
-  return `<img class="${cls}" style="--hop:${dur}s" src="${src}" alt="" ${down && !still[n] ? `data-still="${n}"` : ''}>`;
+  const n = dexOf(a.id), st = spState(a), froze = st === 'faint' || st === 'sleep';
+  const hp = Math.max(hpOf(a), 10) / 100, speed = st === 'para' ? Math.max(hpOf(a) / 200, 0.02) : hp;   // paralysed: half the HP speed, never below 2%
+  const src = froze && still[n] ? still[n] : `/api/sprite?n=${n}&t=${encodeURIComponent(TOKEN)}`;
+  const extra = st === 'para' ? `<i class="bolt b1">${BOLT}</i><i class="bolt b2">${BOLT}</i><i class="bolt b3">${BOLT}</i>` : st === 'sleep' ? '<i class="zz z1">z</i><i class="zz z2">z</i>' : '';
+  return `<span class="sw${big ? ' big' : ''}"><img class="spr ${st}" style="--hop:${(0.7 / speed).toFixed(2)}s" src="${src}" alt="" ${froze && !still[n] ? `data-still="${n}"` : ''}>${extra}</span>`;
 }
 // HP is the share of the last 24 hours that went well: healthy or running hours over hours with data. No history yet: full if fine now, empty if not.
 function hpOf(a) {
@@ -106,6 +115,7 @@ async function load() {
   } catch (e) { if (String(e).includes('403')) return; online = false; renderStatus(); return; }
   try { upd = await api('/api/update'); } catch (e) {}
   try { spriteCfg = await api('/api/sprites'); } catch (e) {}
+  try { quietCfg = await api('/api/quiet'); } catch (e) {}
   try { const n = await api('/api/notifications'); notifCfg = n.settings; alertList = n.alerts; checkAlerts(); } catch (e) {}
   const busy = document.querySelector('.modal') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if (busy) { renderChrome(true); return; }
