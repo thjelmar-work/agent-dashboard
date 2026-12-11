@@ -43,7 +43,7 @@ h2{font-size:20px;font-weight:600;margin:0}
 .sub{color:var(--mute)}
 .spr{width:32px;height:32px;object-fit:contain;image-rendering:pixelated;vertical-align:middle;margin-right:8px;transform-origin:50% 100%}
 .spr.big{width:44px;height:44px}
-.spr.hop{animation:sprhop .7s ease-in-out infinite}
+.spr.hop{animation:sprhop var(--hop,.7s) ease-in-out infinite}
 .spr.down{filter:grayscale(1) sepia(1) hue-rotate(-62deg) saturate(10) brightness(.9)}
 @keyframes sprhop{0%,100%{transform:translateY(0)}40%{transform:translateY(-8px)}55%{transform:translateY(-8px)}}
 @media (prefers-reduced-motion:reduce){.spr.hop{animation:none}}

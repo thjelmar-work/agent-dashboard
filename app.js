@@ -60,13 +60,14 @@ function setNote(id, text) {
 
 
 // ---------------------------------------------------------------- sprites (optional, off by default)
-// Each agent gets a Pokémon from its id. It hops while the agent is fine and stands still, tinted red, when late, failed or stuck.
+// Each agent gets a Pokémon from its id. It hops (slower the lower its HP) while the agent is fine and stands still, tinted red, when late, failed or stuck.
 function dexOf(id) { let h = 5381; for (const ch of String(id)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 1 + h % 151; }
 function spr(a, big) {
   if (!spriteCfg.enabled || a.status === 'off') return '';
   const n = dexOf(a.id), down = PROBLEM.includes(a.status), cls = 'spr' + (big ? ' big' : '') + (down ? ' down' : ' hop');
   const src = down && still[n] ? still[n] : `/api/sprite?n=${n}&t=${encodeURIComponent(TOKEN)}`;
-  return `<img class="${cls}" src="${src}" alt="" ${down && !still[n] ? `data-still="${n}"` : ''}>`;
+  const dur = (0.7 / Math.max(hpOf(a), 10) * 100).toFixed(2);   // full HP hops every 0.7 s; half HP every 1.4 s; floor of 10% HP
+  return `<img class="${cls}" style="--hop:${dur}s" src="${src}" alt="" ${down && !still[n] ? `data-still="${n}"` : ''}>`;
 }
 // HP is the share of the last 24 hours that went well: healthy or running hours over hours with data. No history yet: full if fine now, empty if not.
 function hpOf(a) {
