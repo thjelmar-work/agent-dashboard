@@ -41,13 +41,26 @@ button{font:inherit;color:inherit;cursor:pointer}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg button{border:0;background:none;padding:3px 11px;font-size:12px;color:var(--mute)}.seg .on{background:var(--accentbg);color:var(--accent)}
 h2{font-size:20px;font-weight:600;margin:0}
 .sub{color:var(--mute)}
-.spr{width:32px;height:32px;object-fit:contain;image-rendering:pixelated;vertical-align:middle;margin-right:8px;transform-origin:50% 100%}
-.spr.big{width:44px;height:44px}
-.spr.hop{animation:sprhop .7s ease-in-out infinite}
-.spr.down{filter:grayscale(1) sepia(1) hue-rotate(-62deg) saturate(10) brightness(.9)}
+.sw{position:relative;display:inline-block;width:32px;height:32px;vertical-align:middle;margin-right:8px}
+.sw.big{width:44px;height:44px}
+.spr{width:100%;height:100%;object-fit:contain;image-rendering:pixelated;display:block;transform-origin:50% 100%}
+.spr.hop{animation:sprhop var(--hop,.7s) ease-in-out infinite}
+.spr.para{animation:sprhop var(--hop,1.4s) ease-in-out infinite,parapulse 1.1s ease-in-out infinite}
+.spr.faint{filter:grayscale(1) sepia(1) hue-rotate(-62deg) saturate(10) brightness(.9)}
+.spr.sleep{filter:saturate(.55) brightness(.8)}
 @keyframes sprhop{0%,100%{transform:translateY(0)}40%{transform:translateY(-8px)}55%{transform:translateY(-8px)}}
-@media (prefers-reduced-motion:reduce){.spr.hop{animation:none}}
-td.pk{white-space:nowrap}td.pk .spr{margin-right:8px}
+@keyframes parapulse{0%,100%{filter:none}50%{filter:sepia(.7) saturate(4) hue-rotate(-12deg) brightness(1.25) drop-shadow(0 0 3px #ffd21f)}}
+.bolt{position:absolute;width:10px;height:14px;opacity:0;pointer-events:none}
+.bolt svg{width:100%;height:100%;fill:#ffd21f;stroke:#7a5b00;stroke-width:.8}
+.bolt.b1{top:-6px;left:-6px;animation:zap 3.1s linear infinite}
+.bolt.b2{top:2px;right:-7px;animation:zap 4.7s linear 1.3s infinite;transform:scaleX(-1)}
+.bolt.b3{bottom:-2px;left:-8px;animation:zap 6.3s linear 2.9s infinite}
+@keyframes zap{0%,86%{opacity:0}88%{opacity:1}90%{opacity:0}92%{opacity:1}96%,100%{opacity:0}}
+.zz{position:absolute;right:-4px;top:0;font:700 10px/1 system-ui,sans-serif;color:var(--accent);opacity:0;pointer-events:none;animation:zfloat 3s ease-in infinite}
+.zz.z2{animation-delay:1.5s;font-size:8px}
+@keyframes zfloat{0%{opacity:0;transform:translate(0,6px)}25%{opacity:1}100%{opacity:0;transform:translate(6px,-12px)}}
+@media (prefers-reduced-motion:reduce){.spr.hop,.spr.para{animation:none}.bolt,.zz{animation:none;opacity:0}}
+td.pk{white-space:nowrap}
 .hp{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:var(--mute);vertical-align:middle}
 .hp i{font-style:normal;font-weight:700;letter-spacing:.5px}.hp em{font-style:normal}
 .hpt{display:inline-block;width:42px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
