@@ -26,6 +26,7 @@ import history
 import notify
 import updater
 import register
+import sprites
 
 PORT = int(os.environ.get("AGENT_DASHBOARD_PORT", "8780"))
 # In the Windows exe the page files are unpacked next to the bundle, not next to this file.
@@ -55,7 +56,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (headers or {}):
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -111,6 +113,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"settings": notify.settings(), "alerts": notify.alerts()})
         if u.path == "/api/quiet":
             return self._json(agents.get_quiet())
+        if u.path == "/api/sprites":
+            return self._json({"enabled": sprites.enabled()})
+        if u.path == "/api/sprite":
+            n = sprites.parse_number((q.get("n") or [""])[0])
+            data = sprites.get(n) if n else None
+            if data is None:
+                return self._send(404, b"Not found", "text/plain")
+            return self._send(200, data, "image/gif", {"Cache-Control": "private, max-age=86400"})
         if u.path == "/api/timeline":
             rng = min(max(int((q.get("range") or ["86400"])[0]), 3600), 30 * 86400)
             return self._json(history.timeline(rng))
@@ -169,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/update/install":
             ok, msg = updater.install()
             return self._json({"ok": ok, "message": msg})
+        if u.path == "/api/sprites":
+            return self._json({"enabled": sprites.set_enabled(body.get("enabled") is True)})
         if u.path == "/api/quiet":
             try:
                 return self._json({"ok": True, "quiet": agents.set_quiet(body.get("days", []), body.get("dates", []))})

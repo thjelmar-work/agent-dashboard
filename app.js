@@ -26,6 +26,7 @@ const KIND = {task: 'task', launchd: '', skill: 'skill', agent: 'agent'};
 let upd = null;
 let notifCfg = {enabled: true, failed: true, stuck: true, late: false, recovered: false, muted: []}, alertList = [], lastAlertTs = null;
 let platform = '', agents = [], notes = {}, strips = {}, historySince = null, lastUpd = Date.now(), online = true;
+let spriteCfg = {enabled: false}, still = {};
 let view = 'overview', sel = null, tab = 'analytics', fil = 'all', q = '', sortK = 'status', sortD = 1, range = 86400;
 let offOpen = {overview: false, agents: false, timeline: false}, openSkill = null;
 const chats = {};
@@ -57,6 +58,41 @@ function setNote(id, text) {
   clearTimeout(noteTimer[id]); noteTimer[id] = setTimeout(() => api('/api/notes', {id, text}), 350);
 }
 
+
+// ---------------------------------------------------------------- sprites (optional, off by default)
+// Each agent gets a Pokémon from its id. It hops while the agent is fine and stands still, tinted red, when late, failed or stuck.
+function dexOf(id) { let h = 5381; for (const ch of String(id)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 1 + h % 151; }
+function spr(a, big) {
+  if (!spriteCfg.enabled || a.status === 'off') return '';
+  const n = dexOf(a.id), down = PROBLEM.includes(a.status), cls = 'spr' + (big ? ' big' : '') + (down ? ' down' : ' hop');
+  const src = down && still[n] ? still[n] : `/api/sprite?n=${n}&t=${encodeURIComponent(TOKEN)}`;
+  return `<img class="${cls}" src="${src}" alt="" ${down && !still[n] ? `data-still="${n}"` : ''}>`;
+}
+// HP is the share of the last 24 hours that went well: healthy or running hours over hours with data. No history yet: full if fine now, empty if not.
+function hpOf(a) {
+  const c = [...(a.strip || '')].filter(x => x !== 'u'), good = c.filter(x => x === 'g' || x === 'r').length;
+  return c.length ? Math.round(100 * good / c.length) : PROBLEM.includes(a.status) ? 0 : 100;
+}
+function hp(a) {
+  if (!spriteCfg.enabled || a.status === 'off') return '';
+  const v = hpOf(a), col = v > 50 ? 'var(--ok)' : v > 20 ? 'var(--late)' : 'var(--bad)';
+  return `<span class="hp" title="Health: ${v}% of the last 24 h went well"><i>HP</i><span class="hpt"><span style="width:${v}%;background:${col}"></span></span><em>${v}%</em></span>`;
+}
+// A GIF can't be paused, so a stopped agent shows the first frame as a still picture.
+document.addEventListener('load', e => {
+  const i = e.target; if (!(i instanceof HTMLImageElement) || !i.dataset.still) return;
+  const n = i.dataset.still; i.removeAttribute('data-still');
+  try { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); still[n] = c.toDataURL('image/png'); i.src = still[n]; } catch (err) {}
+}, true);
+document.addEventListener('error', e => { if (e.target instanceof HTMLImageElement && e.target.classList.contains('spr')) e.target.style.display = 'none'; }, true);
+function drawSprites() {
+  const el = $('#sprites'); if (!el) return;
+  el.innerHTML = `<div class="lab" style="margin-top:18px">Pokémon</div>
+    <p class="sub" style="max-width:640px;margin:0 0 6px;font-size:12px">Give each agent a pixel-art Pokémon. It hops while the agent is fine and stands still with a red tint when the agent is late, failed or stuck. The first time one is needed, the app downloads that one animated GIF from the public PokeAPI sprites repository on GitHub and keeps it in <code>~/.agent-dashboard/sprites</code>. Nothing is sent about your agents. You can also put your own GIFs there, named by Pokédex number (<code>25.gif</code>).</p>
+    <label style="display:inline-flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="spron" ${spriteCfg.enabled ? 'checked' : ''}>Show a Pokémon next to each agent</label>`;
+  $('#spron').onchange = async e => { spriteCfg = await api('/api/sprites', {enabled: e.target.checked}); render(); };
+}
+
 // ---------------------------------------------------------------- loading
 function normalize(a) {
   return {...a, sched: a.schedule, int: (a.interval_secs || 0) / 60, skills: (a.skills || []).map(k => ({n: k.name, v: k.version})), strip: strips[a.id] || 'u'.repeat(24)};
@@ -68,6 +104,7 @@ async function load() {
     agents = d.agents.map(normalize); lastUpd = Date.now();
   } catch (e) { if (String(e).includes('403')) return; online = false; renderStatus(); return; }
   try { upd = await api('/api/update'); } catch (e) {}
+  try { spriteCfg = await api('/api/sprites'); } catch (e) {}
   try { const n = await api('/api/notifications'); notifCfg = n.settings; alertList = n.alerts; checkAlerts(); } catch (e) {}
   const busy = document.querySelector('.modal') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if (busy) { renderChrome(true); return; }
@@ -121,8 +158,8 @@ function overview(c) {
     : (fil === 'off' || cards ? '' : '<div class="sub" style="padding:30px;text-align:center">No agents match.</div>');
   const fine = live.filter(a => !PROBLEM.includes(a.status)).length;
   c.innerHTML = `<div class="row" style="align-items:baseline;gap:12px"><h2>${ps.length ? ps.length + ' need' + (ps.length === 1 ? 's' : '') + ' attention' : 'Everything is healthy'}</h2><span class="sub">${fine} fine · ${off} off</span><span style="margin-left:auto"></span><input class="q" id="q" placeholder="Filter agents…  /" value="${esc(q)}"></div>
-  ${cards ? ps.map(a => `<div class="card ${a.status === 'late' ? 'late' : ''}" data-id="${esc(a.id)}"><div class="row"><b style="font-size:14px">${esc(a.name)}</b><span class="c-${a.status}" style="font-size:12px;font-weight:600">${SC[a.status].toUpperCase()}</span>${tag(a)}<span class="sub" style="margin-left:auto;font-size:12px">${esc(a.sched)}</span></div>
-    <div style="margin:5px 0 9px;color:var(--ink2)">${esc(a.reason)}</div>${strip(a.strip)}
+  ${cards ? ps.map(a => `<div class="card ${a.status === 'late' ? 'late' : ''}" data-id="${esc(a.id)}"><div class="row">${spr(a, 1)}<b style="font-size:14px">${esc(a.name)}</b><span class="c-${a.status}" style="font-size:12px;font-weight:600">${SC[a.status].toUpperCase()}</span>${tag(a)}<span class="sub" style="margin-left:auto;font-size:12px">${esc(a.sched)}</span></div>
+    <div style="margin:5px 0 9px;color:var(--ink2)">${esc(a.reason)}</div>${hp(a) ? `<div style="margin-bottom:8px">${hp(a)}</div>` : ''}${strip(a.strip)}
     <div class="row" style="margin-top:10px"><button class="btn pri" data-diag="${esc(a.id)}">${I.sparkles} Diagnose with Claude</button><button class="btn" data-logs="${esc(a.id)}">Logs</button><button class="btn" data-more="${esc(a.id)}" aria-label="More actions">${I.dots}</button></div></div>`).join('') : ''}
   <div class="chips">${[['all', 'All'], ['problems', 'Problems'], ['running', 'Running'], ['ok', 'Healthy'], ['off', 'Off']].map(([k, l]) => `<button class="chip ${fil === k ? 'on' : ''}" data-f="${k}">${l} ${counts[k]}</button>`).join('')}</div>${t}${['all', 'off'].includes(fil) ? offBlock('overview', fil === 'off') : ''}`;
   c.querySelectorAll('.chip').forEach(b => b.onclick = () => { fil = b.dataset.f; render(); });
@@ -131,7 +168,7 @@ function overview(c) {
   wire(c); wireOff(c, fil === 'off');
 }
 function table(list) {
-  return `<table class="agt"><tr><th style="width:100px">Status</th><th>Agent</th><th>Schedule</th><th>Last activity</th><th>Next</th><th style="width:110px">Last 24 h</th><th>Ver.</th><th style="width:150px"></th></tr>${list.map(a => `<tr class="r ${sel === a.id ? 'sel' : ''}" data-id="${esc(a.id)}"><td><span class="dot sdot bg-${a.status}"></span><span class="c-${a.status}">${SC[a.status]}</span></td><td style="color:var(--ink)">${esc(a.name)} ${tag(a)}</td><td>${esc(a.sched)}</td><td>${a.pid && a.running_secs != null ? 'running ' + dur(a.running_secs) : agoText(lastMin(a))}</td><td>${a.next_run && nextMin(a) > 0 ? 'in ' + mins(nextMin(a)) : '—'}</td><td>${strip(a.strip)}</td><td>${a.version ? esc(a.version) : '—'}</td><td>${rowActs(a)}</td></tr>`).join('')}</table>`;
+  return `<table class="agt"><tr>${spriteCfg.enabled ? '<th style="width:128px">Pokémon</th>' : ''}<th style="width:100px">Status</th><th>Agent</th><th>Schedule</th><th>Last activity</th><th>Next</th><th style="width:110px">Last 24 h</th><th>Ver.</th><th style="width:150px"></th></tr>${list.map(a => `<tr class="r ${sel === a.id ? 'sel' : ''}" data-id="${esc(a.id)}">${spriteCfg.enabled ? `<td class="pk">${spr(a)}${hp(a)}</td>` : ''}<td><span class="dot sdot bg-${a.status}"></span><span class="c-${a.status}">${SC[a.status]}</span></td><td style="color:var(--ink)">${esc(a.name)} ${tag(a)}</td><td>${esc(a.sched)}</td><td>${a.pid && a.running_secs != null ? 'running ' + dur(a.running_secs) : agoText(lastMin(a))}</td><td>${a.next_run && nextMin(a) > 0 ? 'in ' + mins(nextMin(a)) : '—'}</td><td>${strip(a.strip)}</td><td>${a.version ? esc(a.version) : '—'}</td><td>${rowActs(a)}</td></tr>`).join('')}</table>`;
 }
 function rowActs(a) {
   if (a.kind !== 'launchd') return `<div class="acts"><button class="btn" data-diag="${esc(a.id)}">Diagnose</button></div>`;
@@ -198,10 +235,10 @@ function unregister(id) {
 // ---------------------------------------------------------------- settings
 function settingsView(c) {
   const l = agents.filter(a => a.kind === 'launchd');
-  c.innerHTML = `<h2>Settings</h2><div id="updbox"></div><div id="quiet"></div><div id="notif"></div><div class="lab" style="margin-top:22px">Timing checks</div><p class="sub" style="max-width:640px;margin:6px 0 12px">A heartbeat is a file an agent updates on each run. With one, the dashboard can tell when a run is late. Without one, ${WINP() ? 'it uses the last run time from Task Scheduler' : 'it only checks the state launchd reports'}.</p>
+  c.innerHTML = `<h2>Settings</h2><div id="updbox"></div><div id="quiet"></div><div id="sprites"></div><div id="notif"></div><div class="lab" style="margin-top:22px">Timing checks</div><p class="sub" style="max-width:640px;margin:6px 0 12px">A heartbeat is a file an agent updates on each run. With one, the dashboard can tell when a run is late. Without one, ${WINP() ? 'it uses the last run time from Task Scheduler' : 'it only checks the state launchd reports'}.</p>
   <table><tr><th>Agent</th><th>Heartbeat file</th><th>Stuck after</th><th>Sends email</th><th></th></tr>${l.map(a => `<tr class="r" data-id="${esc(a.id)}"><td style="color:var(--ink)">${esc(a.name)}</td><td style="font:12px ui-monospace,Menlo,Consolas,monospace;color:${a.heartbeat.length ? 'var(--ink2)' : 'var(--late)'}">${a.heartbeat.length ? esc(a.heartbeat.join(', ')) : 'Not set'}</td><td>${a.interval_secs ? 'Default (2× interval)' : 'Never (always on)'}</td><td>${a.sends_email ? 'Yes' : 'No'}</td><td style="text-align:right"><button class="btn" data-set="${esc(a.id)}">Edit</button></td></tr>`).join('')}</table>
   <div class="lab" style="margin-top:22px">Where things are stored</div><dl><dt>Settings</dt><dd>~/.agent-dashboard/config.json</dd><dt>Registry</dt><dd>~/.agent-dashboard/registry.json</dd><dt>Notes</dt><dd>~/.agent-dashboard/notes.json</dd><dt>History</dt><dd>~/.agent-dashboard/history.db (30 days)</dd></dl>`;
-  drawNotif(); drawUpdate(); loadQuiet();
+  drawNotif(); drawUpdate(); loadQuiet(); drawSprites();
   c.querySelectorAll('[data-set]').forEach(b => b.onclick = e => { e.stopPropagation(); open(b.dataset.set, 'details'); });
   c.querySelectorAll('tr.r').forEach(r => r.onclick = () => open(r.dataset.id, 'details'));
 }
@@ -265,7 +302,7 @@ function renderPanel() {
   const a = get(sel), p = $('#panel'); if (!a) { sel = null; p.classList.remove('on'); $('#scrim').classList.remove('on'); return; }
   const st = $('#pb')?.scrollTop || 0;
   const bad = a.status === 'off' ? 'Why it is off' : 'Note';
-  p.innerHTML = `<div class="ph"><div class="row"><b style="font-size:15px">${esc(a.name)}</b>${a.version ? `<span class="sub" style="border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px">v${esc(a.version)}</span>` : ''}<span class="c-${a.status}" style="font-size:11px;font-weight:600">${SC[a.status].toUpperCase()}</span><button class="btn" id="x" style="margin-left:auto" aria-label="Close">Esc</button></div>
+  p.innerHTML = `<div class="ph"><div class="row">${spr(a, 1)}<b style="font-size:15px">${esc(a.name)}</b>${a.version ? `<span class="sub" style="border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px">v${esc(a.version)}</span>` : ''}<span class="c-${a.status}" style="font-size:11px;font-weight:600">${SC[a.status].toUpperCase()}</span><button class="btn" id="x" style="margin-left:auto" aria-label="Close">Esc</button></div>
   ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ''}<div style="margin:6px 0 4px;color:var(--ink2)">${esc(a.reason)}</div>${a.skills.length ? `<div class="sub" style="font-size:12px">Skills: ${a.skills.map(s => esc(s.n) + (s.v ? ' <b>' + esc(s.v) + '</b>' : '')).join(' · ')}</div>` : ''}
   <div class="lab" style="margin:8px 0 3px">${bad}</div><textarea class="note" id="pnote" rows="2" placeholder="${a.status === 'off' ? 'Add a note so you remember why' : 'Add a note about this agent'}">${esc(noteOf(a.id))}</textarea>
   <div class="row" style="margin:10px 0 0"><button class="btn pri" data-diag="${esc(a.id)}">${I.sparkles} Diagnose with Claude</button>${a.kind === 'launchd' ? (a.status === 'off' ? `<button class="btn" data-act="turn_on" data-id="${esc(a.id)}">Turn on</button>` : `<button class="btn" data-act="run" data-id="${esc(a.id)}">Run now</button><button class="btn" data-more="${esc(a.id)}" aria-label="More actions">${I.dots}</button>`) : a.kind === 'task' ? '<span class="sub" style="font-size:12px">Managed in the Claude app</span>' : `<button class="btn dng" data-unreg="${esc(a.id)}">Remove</button>`}</div>
